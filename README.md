@@ -102,7 +102,7 @@ The integration test needs:
   The host needs QEMU, `/dev/kvm` (nested virtualization for the Talos
   guests) and free ports `127.0.0.1:80`, `9292`, `9696` and `2222`.
 - Docker, for Omni, Vault and `omni-integration-test`; Omni listens on
-  `8099`, `8090`, `8091`, `50180` and Vault on `8200`.
+  `8099`, `8090`, `8091`, `20180` (UDP) and Vault on `8200`.
 - An enterprise image factory token in
   `IMAGE_FACTORY_ENTERPRISE_STAGING_TOKEN`; CI decrypts it from
   `.secrets.yaml` with SOPS.

@@ -53,6 +53,11 @@ CLOUD_NAME=devstack-e2e
 DEVSTACK_VM_DIR=${DEVSTACK_VM_DIR:-/tmp/devstack-vm}
 DEVSTACK_DIR=/opt/devstack-e2e # workdir inside the VM
 PROVIDER_BIN="${ARTIFACTS}/omni-infra-provider-openstack-linux-amd64"
+# SideroLink WireGuard (UDP). Keep it below the kernel's ephemeral port range
+# (32768-60999): QEMU's user-mode network opens a host UDP socket on a random
+# ephemeral port for every guest flow (DNS, NTP), and one of them can grab
+# Omni's port before Omni starts ("bind: address already in use").
+SIDEROLINK_PORT=${SIDEROLINK_PORT:-20180}
 
 # The runner as seen from inside the DevStack VM (QEMU user-mode network); it
 # maps to the runner's loopback, where Omni listens.
@@ -213,10 +218,10 @@ docker run -d --network host \
   -e VAULT_ADDR='http://127.0.0.1:8200' \
   --name omni \
   "${OMNI_IMAGE}" \
-  --siderolink-wireguard-advertised-addr "${OMNI_ADVERTISED_HOST}:50180" \
+  --siderolink-wireguard-advertised-addr "${OMNI_ADVERTISED_HOST}:${SIDEROLINK_PORT}" \
   --machine-api-advertised-url "grpc://${OMNI_ADVERTISED_HOST}:8090" \
   --machine-api-bind-addr 0.0.0.0:8090 \
-  --siderolink-wireguard-bind-addr 0.0.0.0:50180 \
+  --siderolink-wireguard-bind-addr "0.0.0.0:${SIDEROLINK_PORT}" \
   --event-sink-port 8091 \
   --advertised-api-url "${OMNI_ENDPOINT}/" \
   --auth-auth0-enabled true \
