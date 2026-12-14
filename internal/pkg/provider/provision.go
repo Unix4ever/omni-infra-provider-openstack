@@ -79,7 +79,7 @@ func (p *Provisioner) ProvisionSteps() []provision.Step[*resources.Machine] {
 						Kind:         imagefactory.InstallationMediaKindDisk,
 						Platform:     "openstack",
 						Architecture: pdata.Architecture,
-						Format:        "qcow2",
+						Format:       "qcow2",
 					},
 					DownloadTokenTTL: time.Hour,
 				},
@@ -104,64 +104,9 @@ func (p *Provisioner) ProvisionSteps() []provision.Step[*resources.Machine] {
 		}),
 		provision.NewStep("syncMachine", func(ctx context.Context, logger *zap.Logger, pctx provision.Context[*resources.Machine]) error {
 			if pctx.State.TypedSpec().Value.Uuid == "" {
-				var pdata data.Data
-
-				if err := pctx.UnmarshalProviderData(&pdata); err != nil {
+				if err := p.createServer(ctx, logger, pctx); err != nil {
 					return err
 				}
-
-				additional := make([]ospkg.AdditionalDisk, 0, len(pdata.AdditionalDisks))
-				for _, ad := range pdata.AdditionalDisks {
-					additional = append(additional, ospkg.AdditionalDisk(ad))
-				}
-
-				nics := make([]ospkg.AdditionalNIC, 0, len(pdata.AdditionalNICs))
-				for _, nic := range pdata.AdditionalNICs {
-					nics = append(nics, ospkg.AdditionalNIC(nic))
-				}
-
-			availabilityZone := pdata.AvailabilityZone
-			if availabilityZone == "auto" {
-				zones, zoneErr := p.client.AvailabilityZones()
-				if zoneErr != nil {
-					return provision.NewRetryErrorf(time.Second*10, "resolving availability zones: %w", zoneErr)
-				}
-
-				if len(zones) == 0 {
-					return provision.NewRetryErrorf(time.Second*10, "no availability zones available")
-				}
-
-				// Stateless round-robin: deterministic spread keyed by the
-				// machine request id — different machines land in different
-				// zones without any provider-side counter.
-				availabilityZone = zones[int(crc32.ChecksumIEEE([]byte(pctx.GetRequestID())))%len(zones)]
-
-				logger.Info("auto-selected availability zone",
-					zap.String("zone", availabilityZone),
-					zap.Strings("zones", zones))
-			}
-
-			serverID, err := p.client.CreateServer(ctx, logger, ospkg.ServerRequest{
-				Name:             pctx.GetRequestID(),
-				ImageID:          pctx.State.TypedSpec().Value.VolumeId,
-				Flavor:           pdata.Flavor,
-				Network:          pdata.Network,
-				SecurityGroups:   pdata.SecurityGroups,
-				DiskSizeGB:       pdata.DiskSize,
-				VolumeType:       pdata.VolumeType,
-				AvailabilityZone: availabilityZone,
-					ServerGroup:      pdata.ServerGroup,
-					UserData:         pctx.ConnectionParams.JoinConfig,
-					ConfigDrive:      true,
-					Metadata:         pdata.Metadata,
-					AdditionalDisks:  additional,
-					AdditionalNICs:   nics,
-				})
-				if err != nil {
-					return provision.NewRetryErrorf(time.Second*10, "creating server: %w", err)
-				}
-
-				pctx.State.TypedSpec().Value.Uuid = serverID
 			}
 
 			// Nova accepts builds asynchronously: poll until the server is
@@ -180,7 +125,10 @@ func (p *Provisioner) ProvisionSteps() []provision.Step[*resources.Machine] {
 				logger.Warn("server entered ERROR state, cleaning up for a fresh attempt",
 					zap.String("server", pctx.State.TypedSpec().Value.Uuid))
 
-				_ = p.client.DeleteServer(ctx, logger, pctx.State.TypedSpec().Value.Uuid, pctx.GetRequestID())
+				if delErr := p.client.DeleteServer(ctx, logger, pctx.State.TypedSpec().Value.Uuid, pctx.GetRequestID()); delErr != nil {
+					logger.Warn("failed to clean up errored server, will retry", zap.Error(delErr))
+				}
+
 				pctx.State.TypedSpec().Value.Uuid = ""
 
 				return provision.NewRetryErrorf(time.Second*10, "server entered ERROR state, recreating")
@@ -195,6 +143,70 @@ func (p *Provisioner) ProvisionSteps() []provision.Step[*resources.Machine] {
 			}
 		}),
 	}
+}
+
+// createServer creates the Nova server for the machine request and records its ID in the state.
+func (p *Provisioner) createServer(ctx context.Context, logger *zap.Logger, pctx provision.Context[*resources.Machine]) error {
+	var pdata data.Data
+
+	if err := pctx.UnmarshalProviderData(&pdata); err != nil {
+		return err
+	}
+
+	additional := make([]ospkg.AdditionalDisk, 0, len(pdata.AdditionalDisks))
+	for _, ad := range pdata.AdditionalDisks {
+		additional = append(additional, ospkg.AdditionalDisk(ad))
+	}
+
+	nics := make([]ospkg.AdditionalNIC, 0, len(pdata.AdditionalNICs))
+	for _, nic := range pdata.AdditionalNICs {
+		nics = append(nics, ospkg.AdditionalNIC(nic))
+	}
+
+	availabilityZone := pdata.AvailabilityZone
+	if availabilityZone == "auto" {
+		zones, zoneErr := p.client.AvailabilityZones()
+		if zoneErr != nil {
+			return provision.NewRetryErrorf(time.Second*10, "resolving availability zones: %w", zoneErr)
+		}
+
+		if len(zones) == 0 {
+			return provision.NewRetryErrorf(time.Second*10, "no availability zones available")
+		}
+
+		// Stateless round-robin: deterministic spread keyed by the
+		// machine request id — different machines land in different
+		// zones without any provider-side counter.
+		availabilityZone = zones[int(crc32.ChecksumIEEE([]byte(pctx.GetRequestID())))%len(zones)]
+
+		logger.Info("auto-selected availability zone",
+			zap.String("zone", availabilityZone),
+			zap.Strings("zones", zones))
+	}
+
+	serverID, err := p.client.CreateServer(ctx, logger, ospkg.ServerRequest{
+		Name:             pctx.GetRequestID(),
+		ImageID:          pctx.State.TypedSpec().Value.VolumeId,
+		Flavor:           pdata.Flavor,
+		Network:          pdata.Network,
+		SecurityGroups:   pdata.SecurityGroups,
+		DiskSizeGB:       pdata.DiskSize,
+		VolumeType:       pdata.VolumeType,
+		AvailabilityZone: availabilityZone,
+		ServerGroup:      pdata.ServerGroup,
+		UserData:         pctx.ConnectionParams.JoinConfig,
+		ConfigDrive:      true,
+		Metadata:         pdata.Metadata,
+		AdditionalDisks:  additional,
+		AdditionalNICs:   nics,
+	})
+	if err != nil {
+		return provision.NewRetryErrorf(time.Second*10, "creating server: %w", err)
+	}
+
+	pctx.State.TypedSpec().Value.Uuid = serverID
+
+	return nil
 }
 
 // Deprovision implements infra.Provisioner.

@@ -26,7 +26,7 @@ func newTestClient(t *testing.T, handler http.Handler) *Client {
 
 	base := &gophercloud.ServiceClient{
 		ProviderClient: providerClient,
-		Endpoint:      server.URL + "/",
+		Endpoint:       server.URL + "/",
 	}
 
 	compute := *base
@@ -55,4 +55,59 @@ func serverBody(t *testing.T, r *http.Request) map[string]any {
 	}
 
 	return body
+}
+
+// writeJSON encodes v as the handler response, reporting encode failures.
+func writeJSON(t *testing.T, w http.ResponseWriter, v any) {
+	t.Helper()
+
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		t.Errorf("encoding response: %v", err)
+	}
+}
+
+// writeBody writes a raw handler response, reporting write failures.
+func writeBody(t *testing.T, w http.ResponseWriter, b []byte) {
+	t.Helper()
+
+	if _, err := w.Write(b); err != nil {
+		t.Errorf("writing response: %v", err)
+	}
+}
+
+// asMap asserts v is a JSON object. Handlers run off the test goroutine,
+// so a mismatch is reported with Errorf and a nil map is returned.
+func asMap(t *testing.T, v any) map[string]any {
+	t.Helper()
+
+	m, ok := v.(map[string]any)
+	if !ok {
+		t.Errorf("expected JSON object, got %T: %v", v, v)
+	}
+
+	return m
+}
+
+// asSlice asserts v is a JSON array.
+func asSlice(t *testing.T, v any) []any {
+	t.Helper()
+
+	s, ok := v.([]any)
+	if !ok {
+		t.Errorf("expected JSON array, got %T: %v", v, v)
+	}
+
+	return s
+}
+
+// asString asserts v is a JSON string.
+func asString(t *testing.T, v any) string {
+	t.Helper()
+
+	s, ok := v.(string)
+	if !ok {
+		t.Errorf("expected JSON string, got %T: %v", v, v)
+	}
+
+	return s
 }

@@ -5,7 +5,6 @@
 package openstack
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -25,7 +24,7 @@ func TestResolveNetwork(t *testing.T) {
 			}
 
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			writeJSON(t, w, map[string]any{
 				"networks": []map[string]any{{"id": "net-uuid", "name": "tenant"}},
 			})
 		}))
@@ -38,7 +37,7 @@ func TestResolveNetwork(t *testing.T) {
 	t.Run("passes through when no match", func(t *testing.T) {
 		client := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"networks": []map[string]any{}})
+			writeJSON(t, w, map[string]any{"networks": []map[string]any{}})
 		}))
 
 		id, err := client.resolveNetwork("net-uuid")
@@ -49,7 +48,7 @@ func TestResolveNetwork(t *testing.T) {
 	t.Run("errors when ambiguous", func(t *testing.T) {
 		client := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			writeJSON(t, w, map[string]any{
 				"networks": []map[string]any{
 					{"id": "net-1", "name": "tenant"},
 					{"id": "net-2", "name": "tenant"},
@@ -76,7 +75,7 @@ func TestResolveFlavor(t *testing.T) {
 			}
 
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			writeJSON(t, w, map[string]any{
 				"flavors": []map[string]any{{
 					"id": "flav-uuid", "name": "m1.large", "vcpus": 2, "ram": 4096, "disk": 20,
 				}},
@@ -91,7 +90,7 @@ func TestResolveFlavor(t *testing.T) {
 	t.Run("passes through when no name match", func(t *testing.T) {
 		client := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			writeJSON(t, w, map[string]any{
 				"flavors": []map[string]any{{"id": "other", "name": "other-flavor"}},
 			})
 		}))
@@ -108,7 +107,7 @@ func TestUUIDLike(t *testing.T) {
 		want bool
 	}{
 		{"123e4567-e89b-12d3-a456-426614174000", true},
-		{"123e4567e89b-12d3-a456-426614174000", false}, // dash in wrong position
+		{"123e4567e89b-12d3-a456-426614174000", false},  // dash in wrong position
 		{"123e4567-e89b-12d3-a456-42661417400z", false}, // non-hex character
 		{"123e4567-e89b-12d3-a456-4266141740", false},   // wrong length
 	} {
@@ -126,7 +125,7 @@ func TestResolveSecurityGroups(t *testing.T) {
 			}
 
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			writeJSON(t, w, map[string]any{
 				"security_groups": []map[string]any{
 					{"id": "sec-uuid", "name": "e2e-sg"},
 					{"id": "123e4567-e89b-12d3-a456-426614174001", "name": "other"},
@@ -142,7 +141,7 @@ func TestResolveSecurityGroups(t *testing.T) {
 	t.Run("errors when name and id are unknown", func(t *testing.T) {
 		client := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			writeJSON(t, w, map[string]any{
 				"security_groups": []map[string]any{{"id": "sec-uuid", "name": "e2e-sg"}},
 			})
 		}))
@@ -160,7 +159,7 @@ func TestResolveSecurityGroups(t *testing.T) {
 	t.Run("errors when name is ambiguous", func(t *testing.T) {
 		client := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			writeJSON(t, w, map[string]any{
 				"security_groups": []map[string]any{
 					{"id": "sec-1", "name": "e2e-sg"},
 					{"id": "sec-2", "name": "e2e-sg"},

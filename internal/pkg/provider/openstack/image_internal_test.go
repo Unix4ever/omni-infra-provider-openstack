@@ -6,7 +6,6 @@ package openstack
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -25,7 +24,7 @@ func TestEnsureImage_AlreadyActive(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/images":
 			th.AssertEquals(t, "key", r.URL.Query().Get("name"))
 
-			_ = json.NewEncoder(w).Encode(map[string]any{"images": []map[string]any{
+			writeJSON(t, w, map[string]any{"images": []map[string]any{
 				{"id": "img-uuid", "name": "key", "status": "active"},
 			}})
 
@@ -46,7 +45,7 @@ func TestEnsureImage_StillSaving(t *testing.T) {
 
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/images":
-			_ = json.NewEncoder(w).Encode(map[string]any{"images": []map[string]any{
+			writeJSON(t, w, map[string]any{"images": []map[string]any{
 				{"id": "img-uuid", "name": "key", "status": "saving"},
 			}})
 
@@ -72,7 +71,7 @@ func TestEnsureImage_Uploads(t *testing.T) {
 		th.AssertEquals(t, "token123", r.Header.Get("X-Factory-Token"))
 
 		w.Header().Set("Content-Type", "application/octet-stream")
-		_, _ = w.Write([]byte("fake-qcow2"))
+		writeBody(t, w, []byte("fake-qcow2"))
 	}))
 	t.Cleanup(factory.Close)
 
@@ -81,7 +80,7 @@ func TestEnsureImage_Uploads(t *testing.T) {
 
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/images":
-			_ = json.NewEncoder(w).Encode(map[string]any{"images": []map[string]any{}})
+			writeJSON(t, w, map[string]any{"images": []map[string]any{}})
 
 		case r.Method == http.MethodPost && r.URL.Path == "/images":
 			body := serverBody(t, r)
@@ -91,7 +90,7 @@ func TestEnsureImage_Uploads(t *testing.T) {
 
 			// Glance v2 returns the image object directly — no envelope.
 			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": "img-uuid", "name": "key", "status": "queued"})
+			writeJSON(t, w, map[string]any{"id": "img-uuid", "name": "key", "status": "queued"})
 
 		case r.Method == http.MethodPut && r.URL.Path == "/images/img-uuid/file":
 			th.AssertEquals(t, "application/octet-stream", r.Header.Get("Content-Type"))
@@ -125,11 +124,11 @@ func TestEnsureImage_FactoryNon200(t *testing.T) {
 
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/images":
-			_ = json.NewEncoder(w).Encode(map[string]any{"images": []map[string]any{}})
+			writeJSON(t, w, map[string]any{"images": []map[string]any{}})
 
 		case r.Method == http.MethodPost && r.URL.Path == "/images":
 			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": "img-uuid", "name": "key", "status": "queued"})
+			writeJSON(t, w, map[string]any{"id": "img-uuid", "name": "key", "status": "queued"})
 
 		case r.Method == http.MethodDelete && r.URL.Path == "/images/img-uuid":
 			deleted.record("img-uuid")
@@ -155,7 +154,7 @@ func TestEnsureImage_FactoryNon200(t *testing.T) {
 func TestEnsureImage_UploadFails(t *testing.T) {
 	factory := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/octet-stream")
-		_, _ = w.Write([]byte("fake-qcow2"))
+		writeBody(t, w, []byte("fake-qcow2"))
 	}))
 	t.Cleanup(factory.Close)
 
@@ -166,15 +165,15 @@ func TestEnsureImage_UploadFails(t *testing.T) {
 
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/images":
-			_ = json.NewEncoder(w).Encode(map[string]any{"images": []map[string]any{}})
+			writeJSON(t, w, map[string]any{"images": []map[string]any{}})
 
 		case r.Method == http.MethodPost && r.URL.Path == "/images":
 			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": "img-uuid", "name": "key", "status": "queued"})
+			writeJSON(t, w, map[string]any{"id": "img-uuid", "name": "key", "status": "queued"})
 
 		case r.Method == http.MethodPut && r.URL.Path == "/images/img-uuid/file":
 			w.WriteHeader(http.StatusInternalServerError)
-			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"message": "boom"}})
+			writeJSON(t, w, map[string]any{"error": map[string]any{"message": "boom"}})
 
 		case r.Method == http.MethodDelete && r.URL.Path == "/images/img-uuid":
 			deleted.record("img-uuid")
@@ -202,7 +201,7 @@ func TestEnsureImage_SetsFirmwareProperty(t *testing.T) {
 		t.Run(firmware, func(t *testing.T) {
 			factory := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/octet-stream")
-				_, _ = w.Write([]byte("fake-qcow2"))
+				writeBody(t, w, []byte("fake-qcow2"))
 			}))
 			t.Cleanup(factory.Close)
 
@@ -211,7 +210,7 @@ func TestEnsureImage_SetsFirmwareProperty(t *testing.T) {
 
 				switch {
 				case r.Method == http.MethodGet && r.URL.Path == "/images":
-					_ = json.NewEncoder(w).Encode(map[string]any{"images": []map[string]any{}})
+					writeJSON(t, w, map[string]any{"images": []map[string]any{}})
 
 				case r.Method == http.MethodPost && r.URL.Path == "/images":
 					body := serverBody(t, r)
@@ -219,7 +218,7 @@ func TestEnsureImage_SetsFirmwareProperty(t *testing.T) {
 					th.AssertEquals(t, firmware, body["hw_firmware_type"])
 
 					w.WriteHeader(http.StatusCreated)
-					_ = json.NewEncoder(w).Encode(map[string]any{"id": "img-uuid", "name": "key", "status": "queued"})
+					writeJSON(t, w, map[string]any{"id": "img-uuid", "name": "key", "status": "queued"})
 
 				case r.Method == http.MethodPut && r.URL.Path == "/images/img-uuid/file":
 					w.WriteHeader(http.StatusNoContent)
@@ -241,7 +240,7 @@ func TestEnsureImage_SetsFirmwareProperty(t *testing.T) {
 func TestEnsureImage_NoPropertiesOmittedFromBody(t *testing.T) {
 	factory := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/octet-stream")
-		_, _ = w.Write([]byte("fake-qcow2"))
+		writeBody(t, w, []byte("fake-qcow2"))
 	}))
 	t.Cleanup(factory.Close)
 
@@ -250,7 +249,7 @@ func TestEnsureImage_NoPropertiesOmittedFromBody(t *testing.T) {
 
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/images":
-			_ = json.NewEncoder(w).Encode(map[string]any{"images": []map[string]any{}})
+			writeJSON(t, w, map[string]any{"images": []map[string]any{}})
 
 		case r.Method == http.MethodPost && r.URL.Path == "/images":
 			body := serverBody(t, r)
@@ -259,7 +258,7 @@ func TestEnsureImage_NoPropertiesOmittedFromBody(t *testing.T) {
 			}
 
 			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": "img-uuid", "name": "key", "status": "queued"})
+			writeJSON(t, w, map[string]any{"id": "img-uuid", "name": "key", "status": "queued"})
 
 		case r.Method == http.MethodPut && r.URL.Path == "/images/img-uuid/file":
 			w.WriteHeader(http.StatusNoContent)

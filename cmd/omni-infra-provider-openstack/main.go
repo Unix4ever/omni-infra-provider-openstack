@@ -6,15 +6,15 @@
 package main
 
 import (
-	"errors"
-	"time"
 	"context"
 	_ "embed"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/siderolabs/omni/client/pkg/client"
 	"github.com/siderolabs/omni/client/pkg/infra"
@@ -116,7 +116,7 @@ var smokeTestCmd = &cobra.Command{
 		fmt.Printf("using image %q: %s\n", smokeCfg.image, imageID)
 
 		extraDisks := make([]ospkg.AdditionalDisk, 0, smokeCfg.extraDisks)
-		for i := 0; i < smokeCfg.extraDisks; i++ {
+		for range smokeCfg.extraDisks {
 			extraDisks = append(extraDisks, ospkg.AdditionalDisk{SizeGB: 5})
 		}
 
@@ -167,9 +167,9 @@ var smokeCfg struct {
 	flavor      string
 	network     string
 	image       string
+	serverGroup string
 	diskSize    int
 	extraDisks  int
-	serverGroup string
 }
 
 // checkCloudCmd probes OpenStack connectivity without involving Omni.
@@ -221,8 +221,13 @@ func init() {
 	smokeTestCmd.Flags().StringVar(&smokeCfg.flavor, "flavor", "SCS-2V-8", "flavor name or ID for the smoke test server")
 	smokeTestCmd.Flags().StringVar(&smokeCfg.network, "network", "", "network name or ID for the smoke test server (required)")
 	smokeTestCmd.Flags().StringVar(&smokeCfg.image, "image", "", "existing glance image name for the smoke test server (required)")
-	_ = smokeTestCmd.MarkFlagRequired("network")
-	_ = smokeTestCmd.MarkFlagRequired("image")
+
+	for _, flag := range []string{"network", "image"} {
+		if err := smokeTestCmd.MarkFlagRequired(flag); err != nil {
+			panic(err)
+		}
+	}
+
 	smokeTestCmd.Flags().IntVar(&smokeCfg.diskSize, "disk-size", 10, "boot volume size in GB for the smoke test server")
 	smokeTestCmd.Flags().IntVar(&smokeCfg.extraDisks, "extra-disks", 1, "number of additional 5GB data volumes to attach and clean up")
 	smokeTestCmd.Flags().StringVar(&smokeCfg.serverGroup, "server-group", "", "optional Nova server group (name or ID) to pin the smoke test server to")

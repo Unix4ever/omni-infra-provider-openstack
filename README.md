@@ -4,16 +4,6 @@ OpenStack infrastructure provider for [Omni](https://omni.siderolabs.com):
 provisions Talos machines as Nova servers, declaratively, driven by Omni
 machine classes.
 
-Status: **v0.2.5 released** — a Talos cluster born from OpenStack via
-self-hosted Omni, surviving a full host reboot (stateless provider, state
-lives in Omni). v0.2.0 added a Cinder endpoint fallback (DevStack's
-`block-storage` service type), security-group name→ID resolution, a nightly
-DevStack E2E pipeline in CI, and transient-error retries in deprovisioning.
-v0.2.2 adds a `firmware` machine class field (`uefi`/`bios` — separate Glance
-images per boot mode); v0.2.3 stamps the real release version into the binary;
-v0.2.4 raises the Nova request name limit to 255; v0.2.5 validates the e2e
-pipeline against Omni 1.14.0.
-
 ## Highlights
 
 - **Boot from volume with AZ affinity** — all disks (boot + data) ride the
@@ -21,7 +11,8 @@ pipeline against Omni 1.14.0.
   `cross_az_attach=False` (the CAPO `from: Machine` lesson).
 - **Automatic availability zone rotation** — `availability_zone: auto`
   reads the zones **live from Nova** and spreads machines statelessly
-  (round-robin keyed by machine request id). No other Omni provider does this.
+  (round-robin keyed by machine request id).
+  No other Omni provider does this.
 - **Server groups (anti-affinity)** — spread control planes across hosts.
 - **Security groups, metadata, additional disks** — full machine shaping.
 - **Per-machine join tokens** — media stays pristine
@@ -58,8 +49,10 @@ config:
 
 Omni does not know physical topology — spreading is infrastructure business:
 
+```bash
     openstack server group create --policy soft-anti-affinity control-plane-spread
     openstack server group create --policy soft-anti-affinity worker-spread
+```
 
 ## Deployment (self-hosted Omni)
 
@@ -74,16 +67,13 @@ Run the provider as a container next to your Omni instance (Podman/Quadlet):
 
 ## Commands
 
-    make build
-    ./bin/provider check-cloud --cloud <cloud>     # auth, flavors, images probe
-    ./bin/provider smoke-test --cloud <cloud>      # create + fully clean up a test server
+```bash
+    make omni-infra-provider-openstack             # builds _out/omni-infra-provider-openstack-linux-{amd64,arm64}
+    _out/omni-infra-provider-openstack-linux-amd64 check-cloud --cloud <cloud>  # auth, flavors, images probe
+    _out/omni-infra-provider-openstack-linux-amd64 smoke-test --cloud <cloud>   # create + fully clean up a test server
         --network S --image S [--flavor S] [--disk-size N]
         [--extra-disks N] [--server-group S]
-
-The binary reports its build version via `--version`: `make build` stamps it
-from `git describe --tags --always --dirty` (falls back to `dev` outside a
-git checkout); the Dockerfile takes `--build-arg TAG=<version>` — the GHCR
-release workflow passes the git tag name.
+```
 
 Credentials come from `~/.config/openstack/clouds.yaml` (application
 credential); the provider reads them itself — never commit them.
@@ -92,66 +82,39 @@ credential); the provider reads them itself — never commit them.
 
 Two layers, both wired into CI:
 
-- `make test` — hermetic Tier-1 API contract tests (gophercloud fake
-  transport; no OpenStack needed); runs on every PR via `ci.yml`.
-- `make test-e2e` — Tier-2 end-to-end: a GitHub runner brings up DevStack
-  (stable/2026.2) + self-hosted Omni (v1.14.0) + this provider, then
-  `TestE2EProvisionDeprovision` provisions a machine through Omni
-  (cluster → machine class → machine set), asserts the Nova server,
-  boot volume, port and security group, deprovisions everything and waits
-  for the baseline. Runs nightly (03:00 UTC) and on demand via
-  `.github/workflows/e2e.yml`; no secrets in the repo — the runner
-  generates everything it needs locally.
+- `make unit-tests` — hermetic Tier-1 API contract tests (gophercloud fake
+  transport; no OpenStack needed); `make unit-tests-race` adds the race
+  detector.
+- `make run-integration-test`: integration test (`hack/test/integration.sh`),
+  run the same way as in `omni-infra-provider-proxmox`: Omni's own
+  `omni-integration-test` image drives the
+  `ScaleUpAndDownAutoProvisionMachineSets` suite through this provider
+  (a cluster scaled 1+0, 1+1, 3+1, 3+0 and back to 1+0 with real Talos machines).
+  Runs on every PR as the `integration-test` job of
+  `.github/workflows/ci.yaml` (configured as the `run-integration-test`
+  step in `.kres.yaml`); Omni and provider logs are uploaded as the
+  `omni-logs` artifact.
 
-Local run against an existing Omni instance with the provider registered
-and an OpenStack cloud (the test skips without these):
+The integration test needs:
 
-    OMNI_ENDPOINT=https://omni.example:8080 \
-    OMNI_SERVICE_ACCOUNT_KEY=<key> \
-    OS_CLOUD=mycloud \
-    make test-e2e
+- DevStack (stable/2026.2), which runs inside a throwaway Ubuntu VM
+  (`scripts/devstack/vm.sh`, QEMU with user-mode networking).
+  The host needs QEMU, `/dev/kvm` (nested virtualization for the Talos
+  guests) and free ports `127.0.0.1:80`, `9292`, `9696` and `2222`.
+- Docker, for Omni, Vault and `omni-integration-test`; Omni listens on
+  `8099`, `8090`, `8091`, `50180` and Vault on `8200`.
+- An enterprise image factory token in
+  `IMAGE_FACTORY_ENTERPRISE_STAGING_TOKEN`; CI decrypts it from
+  `.secrets.yaml` with SOPS.
 
-Optional: `OS_CLIENT_CONFIG_FILE` (clouds.yaml path; gophercloud's
-clientconfig search paths apply otherwise) and `OMNICTL_BIN` (defaults to
-`omnictl` on PATH). The test sources live in `e2e/`, the pipeline in
-`.github/workflows/e2e.yml`.
-
-**Warning:** run the local e2e test against a throwaway project only.
-The cleanup purges leftovers aggressively: it deletes every volume that
-appeared in the project after the test started (not just this test's
-own) and every server and port whose name starts with `omni-e2e` —
-including resources from any parallel e2e run. On a shared project this
-can destroy unrelated volumes. The CI pipeline is unaffected: it runs on
-a fresh, disposable DevStack cloud.
+Run it as root or as a user with passwordless sudo (for QEMU and, when
+missing, the QEMU packages).
+The VM serial console is saved to `/tmp/devstack-vm/console.log`.
 
 ## OCI Image
 
 Prebuilt multi-arch image (amd64/arm64):
-`ghcr.io/pjsinka/omni-infra-provider-openstack:v0.2.3` (or `:latest`)
-
-    docker build -t omni-infra-provider-openstack:test .
-
-Two stages: `golang:1.27-alpine` build (CGO disabled) → `alpine:3.22`
-runtime with CA certificates. On the target host build natively
-(`tar | podman build`) to match its architecture.
-
-## Roadmap
-
-- [x] Skeleton, auth, Glance streaming upload, Nova boot from volume +
-      config drive join, status polling (ACTIVE/ERROR healing)
-- [x] BDM data disks with AZ inheritance, server groups, metadata,
-      full idempotent deprovision
-- [x] Automatic AZ rotation (live from Nova)
-- [x] End-to-end: self-hosted Omni + cluster born from OpenStack,
-      host-reboot survival
-- [x] Guild parity: additional NICs (per-port security groups);
-      system extensions flow via cluster templates (Omni-native)
-- [ ] Floating IPs, access-rule hardening, pb.go regeneration (protoc),
-      self-signed OpenStack TLS support (`--os-insecure`), optional
-      env-var auth (no clouds.yaml mount needed)
-- [x] Multi-arch builds (GHCR amd64/arm64), image publication
-- [x] E2E suite (DevStack + Omni nightly pipeline, provision→assert→
-      deprovision; two consecutive green runs)
+`ghcr.io/siderolabs/omni-infra-provider-openstack:latest` (or any specific version from the Github releases)
 
 ## License
 

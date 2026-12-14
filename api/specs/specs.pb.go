@@ -102,7 +102,7 @@ const file_specs_specs_proto_rawDesc = "" +
 	"\x04uuid\x18\x01 \x01(\tR\x04uuid\x12\x1c\n" +
 	"\tschematic\x18\x02 \x01(\tR\tschematic\x12#\n" +
 	"\rtalos_version\x18\x03 \x01(\tR\ftalosVersion\x12\x1b\n" +
-	"\tvolume_id\x18\x04 \x01(\tR\bvolumeIdB>Z<github.com/siderolabs/omni-infra-provider-kubevirt/api/specsb\x06proto3"
+	"\tvolume_id\x18\x04 \x01(\tR\bvolumeIdB?Z=github.com/siderolabs/omni-infra-provider-openstack/api/specsb\x06proto3"
 
 var (
 	file_specs_specs_proto_rawDescOnce sync.Once

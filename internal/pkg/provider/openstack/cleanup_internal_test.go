@@ -6,7 +6,6 @@ package openstack
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -45,13 +44,13 @@ func TestDeleteServer_ServerGoneAllClean(t *testing.T) {
 		switch {
 		case r.Method == http.MethodDelete && r.URL.Path == "/servers/srv-uuid":
 			w.WriteHeader(http.StatusNotFound)
-			_ = json.NewEncoder(w).Encode(map[string]any{"itemNotFound": map[string]any{"message": "not found", "code": 404}})
+			writeJSON(t, w, map[string]any{"itemNotFound": map[string]any{"message": "not found", "code": 404}})
 
 		case r.Method == http.MethodGet && r.URL.Path == "/ports" && r.URL.Query().Get("name") == "machine-req":
-			_ = json.NewEncoder(w).Encode(map[string]any{"ports": []map[string]any{}})
+			writeJSON(t, w, map[string]any{"ports": []map[string]any{}})
 
 		case r.Method == http.MethodGet && r.URL.Path == "/ports":
-			_ = json.NewEncoder(w).Encode(map[string]any{"ports": []map[string]any{}})
+			writeJSON(t, w, map[string]any{"ports": []map[string]any{}})
 
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL)
@@ -70,15 +69,15 @@ func TestDeleteServer_LeftoverPortDeleted(t *testing.T) {
 		switch {
 		case r.Method == http.MethodDelete && r.URL.Path == "/servers/srv-uuid":
 			w.WriteHeader(http.StatusNotFound)
-			_ = json.NewEncoder(w).Encode(map[string]any{"itemNotFound": map[string]any{"message": "not found", "code": 404}})
+			writeJSON(t, w, map[string]any{"itemNotFound": map[string]any{"message": "not found", "code": 404}})
 
 		case r.Method == http.MethodGet && r.URL.Path == "/ports" && r.URL.Query().Get("name") == "machine-req":
-			_ = json.NewEncoder(w).Encode(map[string]any{"ports": []map[string]any{
+			writeJSON(t, w, map[string]any{"ports": []map[string]any{
 				{"id": "port-main", "name": "machine-req"},
 			}})
 
 		case r.Method == http.MethodGet && r.URL.Path == "/ports":
-			_ = json.NewEncoder(w).Encode(map[string]any{"ports": []map[string]any{}})
+			writeJSON(t, w, map[string]any{"ports": []map[string]any{}})
 
 		case r.Method == http.MethodDelete && r.URL.Path == "/ports/port-main":
 			deleted.record("port-main")
@@ -106,21 +105,21 @@ func TestDeleteServer_PortDelete409(t *testing.T) {
 		switch {
 		case r.Method == http.MethodDelete && r.URL.Path == "/servers/srv-uuid":
 			w.WriteHeader(http.StatusNotFound)
-			_ = json.NewEncoder(w).Encode(map[string]any{"itemNotFound": map[string]any{"message": "not found", "code": 404}})
+			writeJSON(t, w, map[string]any{"itemNotFound": map[string]any{"message": "not found", "code": 404}})
 
 		case r.Method == http.MethodGet && r.URL.Path == "/ports" && r.URL.Query().Get("name") == "machine-req":
-			_ = json.NewEncoder(w).Encode(map[string]any{"ports": []map[string]any{
+			writeJSON(t, w, map[string]any{"ports": []map[string]any{
 				{"id": "port-main", "name": "machine-req"},
 			}})
 
 		case r.Method == http.MethodGet && r.URL.Path == "/ports":
-			_ = json.NewEncoder(w).Encode(map[string]any{"ports": []map[string]any{}})
+			writeJSON(t, w, map[string]any{"ports": []map[string]any{}})
 
 		case r.Method == http.MethodDelete && r.URL.Path == "/ports/port-main":
 			// Port still attached to the server (Nova detaches
 			// asynchronously) — Neutron refuses the delete.
 			w.WriteHeader(http.StatusConflict)
-			_ = json.NewEncoder(w).Encode(map[string]any{"conflict": map[string]any{"message": "port in use", "code": 409}})
+			writeJSON(t, w, map[string]any{"conflict": map[string]any{"message": "port in use", "code": 409}})
 
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL)
@@ -145,13 +144,13 @@ func TestDeleteServer_NICPrefixCleanup(t *testing.T) {
 		switch {
 		case r.Method == http.MethodDelete && r.URL.Path == "/servers/srv-uuid":
 			w.WriteHeader(http.StatusNotFound)
-			_ = json.NewEncoder(w).Encode(map[string]any{"itemNotFound": map[string]any{"message": "not found", "code": 404}})
+			writeJSON(t, w, map[string]any{"itemNotFound": map[string]any{"message": "not found", "code": 404}})
 
 		case r.Method == http.MethodGet && r.URL.Path == "/ports" && r.URL.Query().Get("name") == "machine-req":
-			_ = json.NewEncoder(w).Encode(map[string]any{"ports": []map[string]any{}})
+			writeJSON(t, w, map[string]any{"ports": []map[string]any{}})
 
 		case r.Method == http.MethodGet && r.URL.Path == "/ports":
-			_ = json.NewEncoder(w).Encode(map[string]any{"ports": []map[string]any{
+			writeJSON(t, w, map[string]any{"ports": []map[string]any{
 				{"id": "nic-1", "name": "machine-req-nic-0"},
 				{"id": "nic-2", "name": "other-machine-nic-0"},
 			}})
@@ -159,7 +158,7 @@ func TestDeleteServer_NICPrefixCleanup(t *testing.T) {
 		case r.Method == http.MethodDelete && r.URL.Path == "/ports/nic-1":
 			// Still attached — blocked, retry later.
 			w.WriteHeader(http.StatusConflict)
-			_ = json.NewEncoder(w).Encode(map[string]any{"conflict": map[string]any{"message": "port in use", "code": 409}})
+			writeJSON(t, w, map[string]any{"conflict": map[string]any{"message": "port in use", "code": 409}})
 
 		case r.Method == http.MethodDelete && r.URL.Path == "/ports/nic-2":
 			deleted.record("nic-2")
@@ -185,7 +184,7 @@ func TestDeleteServer_ServerDelete500(t *testing.T) {
 		switch {
 		case r.Method == http.MethodDelete && r.URL.Path == "/servers/srv-uuid":
 			w.WriteHeader(http.StatusInternalServerError)
-			_ = json.NewEncoder(w).Encode(map[string]any{"computeFault": map[string]any{"message": "boom", "code": 500}})
+			writeJSON(t, w, map[string]any{"computeFault": map[string]any{"message": "boom", "code": 500}})
 
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL)
@@ -208,7 +207,7 @@ func TestDeleteServer_ServerDeleteForbidden(t *testing.T) {
 		switch {
 		case r.Method == http.MethodDelete && r.URL.Path == "/servers/srv-uuid":
 			w.WriteHeader(http.StatusForbidden)
-			_ = json.NewEncoder(w).Encode(map[string]any{"forbidden": map[string]any{"message": "not allowed", "code": 403}})
+			writeJSON(t, w, map[string]any{"forbidden": map[string]any{"message": "not allowed", "code": 403}})
 
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL)

@@ -6,7 +6,6 @@ package openstack
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -22,7 +21,7 @@ func TestServerStatus(t *testing.T) {
 			}
 
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			writeJSON(t, w, map[string]any{
 				"server": map[string]any{"id": "srv-uuid", "status": "ACTIVE"},
 			})
 		}))
@@ -35,7 +34,7 @@ func TestServerStatus(t *testing.T) {
 	t.Run("deleted when server is gone", func(t *testing.T) {
 		client := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			writeJSON(t, w, map[string]any{
 				"itemNotFound": map[string]any{"message": "not found", "code": 404},
 			})
 		}))
@@ -54,7 +53,7 @@ func TestAvailabilityZones(t *testing.T) {
 			}
 
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			writeJSON(t, w, map[string]any{
 				"availabilityZoneInfo": []map[string]any{
 					{"zoneName": "az-1", "zoneState": map[string]any{"available": true}},
 					{"zoneName": "az-2", "zoneState": map[string]any{"available": false}},
@@ -70,7 +69,7 @@ func TestAvailabilityZones(t *testing.T) {
 	t.Run("returns sorted zones", func(t *testing.T) {
 		client := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			writeJSON(t, w, map[string]any{
 				"availabilityZoneInfo": []map[string]any{
 					{"zoneName": "nova-b", "zoneState": map[string]any{"available": true}},
 					{"zoneName": "nova-a", "zoneState": map[string]any{"available": true}},
@@ -97,7 +96,7 @@ func TestImageIDByName(t *testing.T) {
 			}
 
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			writeJSON(t, w, map[string]any{
 				"images": []map[string]any{{"id": "img-uuid", "name": "key", "status": "active"}},
 			})
 		}))
@@ -110,7 +109,7 @@ func TestImageIDByName(t *testing.T) {
 	t.Run("errors when image not found", func(t *testing.T) {
 		client := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"images": []map[string]any{}})
+			writeJSON(t, w, map[string]any{"images": []map[string]any{}})
 		}))
 
 		_, err := client.ImageIDByName("key")

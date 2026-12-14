@@ -31,12 +31,12 @@ import (
 
 // Client talks to OpenStack.
 type Client struct {
-	Cloud   string
 	opts    *clientconfig.ClientOpts
 	image   *gophercloud.ServiceClient
 	compute *gophercloud.ServiceClient
 	network *gophercloud.ServiceClient
 	volume  *gophercloud.ServiceClient
+	Cloud   string
 }
 
 // New authenticates against the named cloud from clouds.yaml and prepares
@@ -56,12 +56,12 @@ func New(cloud string) (*Client, error) {
 	c := &Client{Cloud: cloud, opts: opts}
 
 	targets := []struct {
-		service string
 		client  **gophercloud.ServiceClient
+		service string
 	}{
-		{"image", &c.image},
-		{"compute", &c.compute},
-		{"network", &c.network},
+		{service: "image", client: &c.image},
+		{service: "compute", client: &c.compute},
+		{service: "network", client: &c.network},
 	}
 
 	for _, t := range targets {
@@ -149,7 +149,7 @@ func initServiceClient(pc *gophercloud.ProviderClient, eo gophercloud.EndpointOp
 func (c *Client) CheckCloud(_ context.Context) (string, error) {
 	var sb strings.Builder
 
-	sb.WriteString(fmt.Sprintf("auth: OK (cloud %q)\n", c.Cloud))
+	fmt.Fprintf(&sb, "auth: OK (cloud %q)\n", c.Cloud)
 
 	flavorPager := flavors.ListDetail(c.compute, flavors.ListOpts{})
 
@@ -168,7 +168,7 @@ func (c *Client) CheckCloud(_ context.Context) (string, error) {
 		names = append(names, fmt.Sprintf("%s(%dvCPU/%dMB/%dGB)", f.Name, f.VCPUs, f.RAM, f.Disk))
 	}
 
-	sb.WriteString(fmt.Sprintf("flavors (%d): %s\n", len(allFlavors), strings.Join(names, ", ")))
+	fmt.Fprintf(&sb, "flavors (%d): %s\n", len(allFlavors), strings.Join(names, ", "))
 
 	imagePager := images.List(c.image, images.ListOpts{Limit: 10, Sort: "name:asc"})
 
@@ -187,7 +187,7 @@ func (c *Client) CheckCloud(_ context.Context) (string, error) {
 		imageNames = append(imageNames, fmt.Sprintf("%s [%s]", img.Name, img.Status))
 	}
 
-	sb.WriteString(fmt.Sprintf("first images (%d shown): %s\n", len(allImages), strings.Join(imageNames, ", ")))
+	fmt.Fprintf(&sb, "first images (%d shown): %s\n", len(allImages), strings.Join(imageNames, ", "))
 
 	var importInfo struct {
 		ImportMethods struct {
@@ -195,7 +195,7 @@ func (c *Client) CheckCloud(_ context.Context) (string, error) {
 		} `json:"import-methods"`
 	}
 
-	_, err = c.image.Get(c.image.ServiceURL("info", "import"), nil, &gophercloud.RequestOpts{
+	_, err = c.image.Get(c.image.ServiceURL("info", "import"), nil, &gophercloud.RequestOpts{ //nolint:bodyclose // gophercloud closes the body after decoding JSONResponse
 		JSONResponse: &importInfo,
 		OkCodes:      []int{200},
 	})
@@ -203,14 +203,15 @@ func (c *Client) CheckCloud(_ context.Context) (string, error) {
 		sb.WriteString("glance import methods: unknown (no permission to read /info/import)\n")
 	} else {
 		webEnabled := false
+
 		for m := range importInfo.ImportMethods.Value {
 			if m == "web-download" {
 				webEnabled = true
 			}
 		}
 
-		sb.WriteString(fmt.Sprintf("glance import methods: %v (web-download: %v)\n",
-			keys(importInfo.ImportMethods.Value), webEnabled))
+		fmt.Fprintf(&sb, "glance import methods: %v (web-download: %v)\n",
+			keys(importInfo.ImportMethods.Value), webEnabled)
 	}
 
 	return sb.String(), nil
@@ -308,7 +309,7 @@ func (c *Client) EnsureImage(ctx context.Context, logger *zap.Logger, storageKey
 		return "", fmt.Errorf("downloading image from factory: %w", err)
 	}
 
-	defer func() { _ = resp.Body.Close() }()
+	defer resp.Body.Close() //nolint:errcheck
 
 	if resp.StatusCode != http.StatusOK {
 		_ = images.Delete(c.image, created.ID)
@@ -333,20 +334,20 @@ func (c *Client) EnsureImage(ctx context.Context, logger *zap.Logger, storageKey
 
 // ServerRequest describes the machine to create.
 type ServerRequest struct {
-	Name             string
-	ImageID          string
+	Metadata         map[string]string
+	VolumeType       string
 	Flavor           string
 	Network          string
-	SecurityGroups   []string
-	DiskSizeGB       int
-	VolumeType       string
+	Name             string
 	AvailabilityZone string
 	ServerGroup      string
 	UserData         string
-	ConfigDrive      bool
-	Metadata         map[string]string
+	ImageID          string
+	SecurityGroups   []string
 	AdditionalDisks  []AdditionalDisk
 	AdditionalNICs   []AdditionalNIC
+	DiskSizeGB       int
+	ConfigDrive      bool
 }
 
 // AdditionalNIC describes an extra Neutron port attached to the machine.
@@ -357,8 +358,8 @@ type AdditionalNIC struct {
 
 // AdditionalDisk describes an extra Cinder volume attached to the machine.
 type AdditionalDisk struct {
-	SizeGB     int
 	VolumeType string
+	SizeGB     int
 }
 
 // CreateServer creates a Nova server booted from a Cinder volume created off
@@ -396,7 +397,9 @@ func (c *Client) CreateServer(ctx context.Context, logger *zap.Logger, req Serve
 
 	deleteAllPorts := func() {
 		for _, id := range allPorts {
-			_ = ports.Delete(c.network, id).ExtractErr()
+			if delErr := ports.Delete(c.network, id).ExtractErr(); delErr != nil {
+				logger.Warn("failed to delete port during rollback", zap.String("port", id), zap.Error(delErr))
+			}
 		}
 	}
 
@@ -412,7 +415,7 @@ func (c *Client) CreateServer(ctx context.Context, logger *zap.Logger, req Serve
 
 		nicPortOpts := ports.CreateOpts{
 			NetworkID: nicNetworkID,
-			Name:       fmt.Sprintf("%s-nic-%d", req.Name, i),
+			Name:      fmt.Sprintf("%s-nic-%d", req.Name, i),
 		}
 
 		if len(nic.SecurityGroups) > 0 {
@@ -526,7 +529,8 @@ func blockDevicesPrepared(req ServerRequest) []bootfromvolume.BlockDevice {
 		bootDevice.VolumeType = req.VolumeType
 	}
 
-	blockDevices := []bootfromvolume.BlockDevice{bootDevice}
+	blockDevices := make([]bootfromvolume.BlockDevice, 0, 1+len(req.AdditionalDisks))
+	blockDevices = append(blockDevices, bootDevice)
 
 	for i, ad := range req.AdditionalDisks {
 		device := bootfromvolume.BlockDevice{
@@ -635,18 +639,15 @@ func uuidLike(s string) bool {
 // ACTIVE, ERROR). A missing server reports "DELETED".
 func (c *Client) ServerStatus(_ context.Context, serverID string) (string, error) {
 	server, err := servers.Get(c.compute, serverID).Extract()
-
-	var err404 gophercloud.ErrDefault404
-
 	if err != nil {
-		if errors.As(err, &err404) {
+		if _, ok := errors.AsType[gophercloud.ErrDefault404](err); ok {
 			return "DELETED", nil
 		}
 
 		return "", fmt.Errorf("getting server: %w", err)
 	}
 
-	return string(server.Status), nil
+	return server.Status, nil
 }
 
 // ErrCleanupPending signals that deletion is still in progress and the
@@ -660,8 +661,10 @@ var ErrCleanupPending = errors.New("cleanup pending")
 func (c *Client) DeleteServer(ctx context.Context, logger *zap.Logger, serverID, portName string) error {
 	err := servers.Delete(c.compute, serverID).ExtractErr()
 
-	var err404 gophercloud.ErrDefault404
-	var err500 gophercloud.ErrDefault500
+	var (
+		err404 gophercloud.ErrDefault404
+		err500 gophercloud.ErrDefault500
+	)
 
 	switch {
 	case err == nil:
@@ -695,8 +698,10 @@ func (c *Client) DeleteServer(ctx context.Context, logger *zap.Logger, serverID,
 
 	for _, pt := range leftPorts {
 		if delErr := ports.Delete(c.network, pt.ID).ExtractErr(); delErr != nil {
-			var port404 gophercloud.ErrDefault404
-			var port409 gophercloud.ErrDefault409
+			var (
+				port404 gophercloud.ErrDefault404
+				port409 gophercloud.ErrDefault409
+			)
 
 			switch {
 			case errors.As(delErr, &port404):
@@ -738,9 +743,7 @@ func (c *Client) DeleteServer(ctx context.Context, logger *zap.Logger, serverID,
 		}
 
 		if delErr := ports.Delete(c.network, pt.ID).ExtractErr(); delErr != nil {
-			var port404 gophercloud.ErrDefault404
-
-			if errors.As(delErr, &port404) {
+			if _, ok := errors.AsType[gophercloud.ErrDefault404](delErr); ok {
 				continue
 			}
 
@@ -841,6 +844,7 @@ func (c *Client) resolveSecurityGroups(names []string) ([]string, error) {
 	}
 
 	ids := make(map[string]bool, len(allGroups))
+
 	byName := make(map[string][]string, len(allGroups))
 	for _, g := range allGroups {
 		ids[g.ID] = true

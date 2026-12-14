@@ -15,30 +15,30 @@ var Schema []byte
 
 // Data and schema.json should be in sync.
 type Data struct {
-	Flavor           string           `yaml:"flavor"`
-	Network          string           `yaml:"network"`
-	SecurityGroups   []string         `yaml:"security_groups,omitempty"`
-	DiskSize         int              `yaml:"disk_size"`
-	VolumeType       string           `yaml:"volume_type,omitempty"`
-	AvailabilityZone string           `yaml:"availability_zone,omitempty"`
-	Architecture     string           `yaml:"architecture"`
-	Firmware         string           `yaml:"firmware,omitempty"`
-	ServerGroup      string           `yaml:"server_group,omitempty"`
 	Metadata         map[string]string `yaml:"metadata,omitempty"`
-	AdditionalDisks  []AdditionalDisk `yaml:"additional_disks,omitempty"`
-	AdditionalNICs   []AdditionalNIC  `yaml:"additional_nics,omitempty"`
+	Flavor           string            `yaml:"flavor"`
+	Network          string            `yaml:"network"`
+	VolumeType       string            `yaml:"volume_type,omitempty"`
+	AvailabilityZone string            `yaml:"availability_zone,omitempty"`
+	Architecture     string            `yaml:"architecture"`
+	Firmware         string            `yaml:"firmware,omitempty"`
+	ServerGroup      string            `yaml:"server_group,omitempty"`
+	SecurityGroups   []string          `yaml:"security_groups,omitempty"`
+	AdditionalDisks  []AdditionalDisk  `yaml:"additional_disks,omitempty"`
+	AdditionalNICs   []AdditionalNIC   `yaml:"additional_nics,omitempty"`
+	DiskSize         int               `yaml:"disk_size"`
 }
 
 // AdditionalNIC describes an extra Neutron port attached to the machine.
 type AdditionalNIC struct {
-	Network         string   `yaml:"network"`
-	SecurityGroups  []string `yaml:"security_groups,omitempty"`
+	Network        string   `yaml:"network"`
+	SecurityGroups []string `yaml:"security_groups,omitempty"`
 }
 
 // AdditionalDisk describes an extra Cinder volume attached to the machine.
 type AdditionalDisk struct {
-	SizeGB     int    `yaml:"size_gb"`
 	VolumeType string `yaml:"volume_type,omitempty"`
+	SizeGB     int    `yaml:"size_gb"`
 }
 
 // ValidateFirmware checks the firmware machine class field: it must be

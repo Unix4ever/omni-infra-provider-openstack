@@ -1,7 +1,7 @@
 syntax = "proto3";
 package emuspecs;
 
-option go_package = "github.com/pjsinka/omni-infra-provider-openstack/api/specs";
+option go_package = "github.com/siderolabs/omni-infra-provider-openstack/api/specs";
 
 import "google/protobuf/timestamp.proto";
 import "google/protobuf/duration.proto";

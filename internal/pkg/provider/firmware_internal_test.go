@@ -11,10 +11,10 @@ import (
 
 func TestFirmwareImage(t *testing.T) {
 	for _, tc := range []struct {
+		wantProps map[string]string
 		name      string
 		firmware  string
 		wantKey   string
-		wantProps map[string]string
 	}{
 		{
 			name:      "empty firmware keeps key and sets no properties",

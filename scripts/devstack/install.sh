@@ -3,6 +3,9 @@
 # Placement) for omni e2e and creates an application credential entry in
 # $HOME/<cloud-name>-clouds.yaml.
 #
+# Meant to run inside the VM started by vm.sh (integration.sh copies it in
+# and runs it over SSH): it uses sudo freely and assumes a fresh machine.
+#
 # Secrets policy: the admin password and the application credential secret
 # are generated per run, written to files (0600) only and never echoed.
 # When running on GitHub Actions, OS_CLOUD and OS_CLIENT_CONFIG_FILE are
@@ -56,8 +59,8 @@ fi
 # values have no ordering or section-boundary dependency at all.
 ADMIN_PASSWORD="$(openssl rand -hex 16)"
 
-# Nested virtualization on GitHub-hosted runners is not guaranteed (mixed
-# Intel/AMD fleet). TCG fallback: slow guest boot, but the e2e only waits
+# Nested virtualization inside the DevStack VM depends on the host (kvm
+# nested=1). TCG fallback: slow guest boot, but the e2e only waits
 # for Nova ACTIVE (instance spawn), never for a fully booted guest.
 if [[ -e /dev/kvm ]]; then
   LIBVIRT_TYPE=kvm
@@ -80,56 +83,29 @@ fi
   printf 'SERVICE_PASSWORD=%s\n' "$ADMIN_PASSWORD"
   printf 'LIBVIRT_TYPE=%s\n\n' "$LIBVIRT_TYPE"
   cat "$SCRIPT_DIR/local.conf"
+
+  # Tenant MTU 1500. Geneve networks default to global_physnet_mtu - 58 =
+  # 1442, and Neutron puts that on the router gateway port as gateway_mtu:
+  # OVN then drops every larger packet towards a guest and answers with an
+  # ICMP need-to-frag. QEMU's user-mode network terminates TCP itself and
+  # ignores that ICMP, so it keeps sending 1440-byte segments: small packets
+  # (DNS, NTP, SideroLink) pass, TLS handshakes stall and Talos never pulls
+  # its images. Single node, so no Geneve packet ever leaves the VM and the
+  # 58 bytes of headroom are not needed. Post-config sections must follow
+  # the localrc section.
+  printf '\n[[post-config|$NEUTRON_CONF]]\n[DEFAULT]\nglobal_physnet_mtu = 1558\n'
 } > "$WORKDIR/devstack/local.conf"
 chmod 600 "$WORKDIR/devstack/local.conf"
 
-# --- strip postgres server-dev from devstack's package lists (we run MySQL) ----
-# files/debs/neutron-common requests postgresql-server-dev-all, which drags
-# the versioned postgresql-18 chain (client-18, server-dev-18) into the
-# apt transaction. On the GitHub runner image that chain deadlocks apt's
-# resolver (Runs 5+7: postgresql-client-18 18.6 "not selected for install"
-# while 18.3-1 is the second candidate). Devstack with MySQL never needs
-# the postgres server packages — psycopg2-style clients use libpq-dev,
-# which stays in files/debs/general.
-sed -i '/postgresql-server-dev-all/d' "$WORKDIR/devstack/files/debs/neutron-common"
-
-# --- apt: refresh indexes + resolve runner-image package drift ------------------
-# The GitHub runner image ships packages from image-build time. When the
-# Ubuntu archive has moved on, apt transactions hit exact-version
-# dependencies of preinstalled older versions (Run 5: apache2-bin — fixed
-# by dist-upgrade; Runs 5+7: the postgres-18 chain — fixed by the strip
-# above). Diagnostics below end up in the CI log (holds, sources,
-# preinstalled postgres) and unhold clears image-time package holds.
-echo "=== apt holds ==="
-sudo apt-mark showhold || true
-echo "=== apt sources.d ==="
-ls -l /etc/apt/sources.list.d/ || true
-echo "=== installed postgres packages ==="
-dpkg -l | grep -E '^ii +postgresql' || true
-sudo apt-mark unhold $(sudo apt-mark showhold) 2>/dev/null || true
-# MySQL: the runner image ships a pre-initialized MySQL with an
-# image-time root password unknown to us. DevStack's flow relies on a
-# FRESH install: it debconf-preseeds mysql-server/root_password with
-# $DATABASE_PASSWORD (lib/databases/mysql:206-208) and later logs in with
-# it — with the preinstalled server that login fails (Run 8: 'Access
-# denied for root@localhost'). Stop, purge and wipe the datadir;
-# stack.sh's install_package then does a fresh install with the preseed.
-echo "=== installed mysql packages ==="
-dpkg -l | grep -E '^ii +mysql' || true
-sudo systemctl stop mysql 2>/dev/null || true
-sudo apt-get -y purge 'mysql-server*' 2>/dev/null || true
-sudo apt-get -y purge 'mysql-client*' 2>/dev/null || true
-sudo apt-get -y purge 'mysql-common' 2>/dev/null || true
-sudo rm -rf /var/lib/mysql /etc/mysql
-# Firefox: its transitional deb installs a SNAP from the store, which is
-# unreachable on runners (Run 6 hung 30 min in the retry loop).
-sudo apt-get -y purge firefox
-sudo apt-get update
-sudo DEBIAN_FRONTEND=noninteractive apt-get -y dist-upgrade
+# --- apt -------------------------------------------------------------------------
+# Runs inside the throwaway VM from vm.sh: a fresh Ubuntu cloud image, so no
+# runner-image drift to work around (preinstalled MySQL/postgres, holds,
+# snap-only firefox); just refresh the indexes for stack.sh.
+sudo apt-get update -q
 
 # --- run stack.sh ----------------------------------------------------------------
-# stack.sh must run as a non-root user with sudo (the GitHub runner user is
-# exactly that). Full output goes to stack.log; only the tail is printed on
+# stack.sh must run as a non-root user with sudo (the VM's `stack` user,
+# created by vm.sh's cloud-init). Full output goes to stack.log; only the tail is printed on
 # failure — the log contains the admin password (masked above) and is never
 # dumped in full.
 cd "$WORKDIR/devstack"
@@ -233,6 +209,30 @@ clouds:
     identity_api_version: "3"
 EOF
 chmod 600 "$CLOUDS_FILE"
+
+# --- Talos guests: flavor + outbound network ------------------------------------
+# Omni's integration test boots real Talos machines that must reach Omni (on
+# the runner, 10.0.2.2 from the VM's user-mode network), the image factory and
+# registries. Router SNAT puts their traffic on the floating range behind
+# br-ex; NAT it out of the VM's uplink and hand out slirp's DNS (10.0.2.3).
+"$OPENSTACK_BIN" flavor show talos >/dev/null 2>&1 || \
+  "$OPENSTACK_BIN" flavor create --vcpus 2 --ram 2048 --disk 10 talos >/dev/null
+
+FLOATING_RANGE="$("$OPENSTACK_BIN" subnet show public-subnet -f value -c cidr)"
+UPLINK="$(ip -4 route show default | awk '{print $5; exit}')"
+
+sudo sysctl -qw net.ipv4.ip_forward=1
+sudo iptables -t nat -C POSTROUTING -s "$FLOATING_RANGE" -o "$UPLINK" -j MASQUERADE 2>/dev/null || \
+  sudo iptables -t nat -A POSTROUTING -s "$FLOATING_RANGE" -o "$UPLINK" -j MASQUERADE
+
+"$OPENSTACK_BIN" subnet set --no-dns-nameservers --dns-nameserver 10.0.2.3 private-subnet
+TENANT_MTU="$("$OPENSTACK_BIN" network show private -f value -c mtu)"
+echo "talos guests: flavor talos, NAT ${FLOATING_RANGE} via ${UPLINK}, tenant MTU ${TENANT_MTU}, dns 10.0.2.3"
+
+if [[ "$TENANT_MTU" -ne 1500 ]]; then
+  echo "tenant network MTU is ${TENANT_MTU}, want 1500: Talos guests would not be able to pull images" >&2
+  exit 1
+fi
 
 # --- verify the cloud entry + default flavors -------------------------------------
 unset OS_AUTH_URL OS_USERNAME OS_PASSWORD OS_PROJECT_NAME OS_USER_DOMAIN_NAME \
